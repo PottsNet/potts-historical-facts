@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0-beta.1
+
+- Added optional residence-aware selection of enabled historical fact collections on individual facts timelines.
+- Dates country transitions using visible birth, census, residence, immigration and emigration evidence, with conservative gaps around uncertain or conflicting dates.
+- Retains manual selections, language-aware files, historical event ages and the optional default World collection.
+- Restricts lifetime and residence evidence to viewer-visible committed facts rather than raw GEDCOM.
+- Keeps the existing Biography provider and normal stable update feed unchanged.
+
 ## 1.1.4
 
 - Corrected Julian calendar handling for historical age and lifespan comparisons, including Julian leap years.

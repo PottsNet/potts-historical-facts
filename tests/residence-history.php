@@ -63,6 +63,11 @@ class TestPerson extends Individual
             && (!$ignore_deleted || !$fact->isPendingDeletion()))));
     }
 
+    public function tag(): string
+    {
+        return 'INDI';
+    }
+
     public function gedcom(): string
     {
         throw new RuntimeException('Raw GEDCOM must not be read');
@@ -170,6 +175,11 @@ $partial[1][1] = '1844';
 $result = rows($module, person($tree, $partial));
 check(!has($result, 'Irish vague migration year') && !has($result, 'Australian vague migration year') && !has($result, 'Australian arrival-day'), 'Year-only migration does not invent a day');
 check(has($result, 'Irish pre-migration') && has($result, 'Australian post-migration'), 'Partial-date transition retains years on either side');
+
+$yearPair = $partial;
+$yearPair[] = ['EMIG', '1844', 'Cork, Ireland'];
+$result = rows($module, person($tree, $yearPair));
+check(!has($result, 'Irish vague migration year') && !has($result, 'Australian vague migration year') && has($result, 'Australian post-migration'), 'Year-only departure and arrival with distinct named countries retain arrival after the uncertainty gap');
 
 $travel = $life;
 $travel[] = ['EMIG', '31 DEC 1843', 'Cork, Ireland'];

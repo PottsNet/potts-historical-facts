@@ -122,12 +122,14 @@ final class ResidenceHistory
 
         foreach ($groups as $group) {
             $countries = [];
+            $departureCountries = [];
             $departed = false;
             $unknown = false;
             $arrived = [];
             foreach ($group['events'] as $event) {
                 if ($event['tag'] === 'EMIG') {
                     $departed = true;
+                    $departureCountries[] = $event['country'];
                     continue;
                 }
                 if ($event['country'] === null) {
@@ -144,9 +146,15 @@ final class ResidenceHistory
             if (count($countries) === 1 && !$unknown && !$departed) {
                 $next = array_key_first($countries);
             } elseif (count($countries) === 1 && !$unknown && $departed
-                && count($arrived) === 1 && $group['start'] === $group['end']) {
-                // A recorded same-day departure and arrival: destination wins.
-                $next = array_key_first($arrived);
+                && count($arrived) === 1) {
+                $destination = array_key_first($arrived);
+                // A same-day pair establishes the destination. A partial-date
+                // pair also works when every recorded departure is explicitly
+                // from a different country; leave the whole uncertain gap open.
+                if ($group['start'] === $group['end']
+                    || !array_filter($departureCountries, static fn (?string $origin): bool => $origin === null || $origin === $destination)) {
+                    $next = $destination;
+                }
             }
 
             if ($country !== null && $next === $country) {

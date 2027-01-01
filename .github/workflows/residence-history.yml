@@ -7,6 +7,10 @@ on:
       - resources/**
       - tests/residence-history.php
       - .github/workflows/residence-history.yml
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/residence-history.yml
   workflow_dispatch:
 
 permissions:
@@ -47,20 +51,65 @@ jobs:
   package:
     needs: residence-history
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Create installable beta module ZIP
+      - name: Create installable module ZIP
+        id: package
         run: |
           set -euo pipefail
+          VERSION="$(grep -oE "CUSTOM_VERSION = '[^']+'" module.php | cut -d "'" -f 2)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          ASSET="potts_historical_facts-$VERSION.zip"
           mkdir -p /tmp/potts-history-package/potts_historical_facts
           cp module.php README.md CHANGELOG.md RELEASE_NOTES.md LICENSE composer.json RELEASING.md latest-version.txt /tmp/potts-history-package/potts_historical_facts/
           cp -R resources /tmp/potts-history-package/potts_historical_facts/
           mkdir -p dist
-          (cd /tmp/potts-history-package && zip -qr "$GITHUB_WORKSPACE/dist/potts_historical_facts-1.2.0-beta.1.zip" potts_historical_facts)
-          unzip -t dist/potts_historical_facts-1.2.0-beta.1.zip
-          unzip -l dist/potts_historical_facts-1.2.0-beta.1.zip | grep 'potts_historical_facts/resources/ResidenceHistory.php'
-          (cd dist && sha256sum potts_historical_facts-1.2.0-beta.1.zip > SHA256SUMS.txt)
+          (cd /tmp/potts-history-package && zip -qr "$GITHUB_WORKSPACE/dist/${ASSET}" potts_historical_facts)
+          unzip -t dist/${ASSET}
+          unzip -l dist/${ASSET} | grep 'potts_historical_facts/resources/ResidenceHistory.php'
+          (cd dist && sha256sum ${ASSET} > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: historical-facts-residence-beta
+          name: historical-facts-installable
           path: dist/
+
+  publish-residence-beta:
+    # Publish only this specific preview, after fresh main-branch tests.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.package.outputs.version == '1.2.0-beta.1'
+    needs: package
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: historical-facts-installable
+          path: dist
+      - name: Publish tested optional beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=v1.2.0-beta.1
+          ASSET=potts_historical_facts-1.2.0-beta.1.zip
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'This beta is already published; leaving it unchanged.'
+            exit 0
+          fi
+          cat > release-notes.md <<'NOTES'
+          Optional testing release for webtrees 2.2.x.
+
+          - Enable **Follow individual residence** in Potts Historical Facts settings to select country-specific events using dated, visible birth, residence, census, immigration and emigration records.
+          - Manual History selections override the site default. Unknown and uncertain country periods do not receive guessed country events.
+          - Age calculations, language-aware collections and optional World history are retained.
+          - The normal update feed remains at 1.1.4 and automatic residence is disabled until explicitly enabled.
+          - PHP lint and residence-history regression tests passed against official webtrees 2.2.7 and 2.2.8.
+
+          Back up the existing module before installing the ZIP. This beta does not change genealogy records or the database schema.
+          NOTES
+          printf '\nSHA-256: `%s`\n' "$(cut -d ' ' -f 1 dist/SHA256SUMS.txt)" >> release-notes.md
+          gh release create "$TAG" "dist/$ASSET" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'Potts Historical Facts 1.2.0-beta.1' --notes-file release-notes.md --prerelease --latest=false

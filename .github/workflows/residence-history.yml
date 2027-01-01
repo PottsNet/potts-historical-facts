@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        webtrees: ['2.2.7', '2.2.8']
+        webtrees: ['2.2.7', '2.2.8', '2.2.9']
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

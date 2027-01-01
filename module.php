@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Fisharebest\Webtrees\Fact;
+use Fisharebest\Webtrees\Date as WebtreesDate;
+use PottsNet\HistoricalFacts\ResidenceHistory;
 use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Http\Exceptions\HttpAccessDeniedException;
 use Fisharebest\Webtrees\I18N;
@@ -22,10 +24,12 @@ use Illuminate\Support\Collection;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
+require_once __DIR__ . '/resources/ResidenceHistory.php';
+
 return new class extends AbstractModule implements ModuleCustomInterface, ModuleHistoricEventsInterface, ModuleGlobalInterface, ModuleBlockInterface, ModuleConfigInterface {
     use ModuleConfigTrait;
 
-    private const CUSTOM_VERSION = '1.1.4';
+    private const CUSTOM_VERSION = '1.2.0-beta.1';
     private const LATEST_VERSION_URL = 'https://raw.githubusercontent.com/PottsNet/potts-historical-facts/main/latest-version.txt';
 
     private const REGION_COOKIE = 'potts_history_region';
@@ -37,6 +41,7 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
         'ENABLED_COLLECTIONS'   => '',
         'SHOW_GLOBAL_SELECTOR'  => '1',
         'SHOW_EVENT_AGES'       => '1',
+        'FOLLOW_RESIDENCE'      => '0',
         'MAX_LIFESPAN'          => '120',
     ];
 
@@ -351,6 +356,7 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
         $this->setPreference('MAX_LIFESPAN', (string) $lifespan);
         $this->setPreference('SHOW_GLOBAL_SELECTOR', isset($data['show_global_selector']) && (string) $data['show_global_selector'] === '1' ? '1' : '0');
         $this->setPreference('SHOW_EVENT_AGES', isset($data['show_event_ages']) && (string) $data['show_event_ages'] === '1' ? '1' : '0');
+        $this->setPreference('FOLLOW_RESIDENCE', isset($data['follow_residence']) && (string) $data['follow_residence'] === '1' ? '1' : '0');
 
         return redirect(route('module', [
             'module' => $this->name(),
@@ -377,6 +383,7 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
             'ENABLED_COLLECTIONS'  => implode(',', $this->enabledHistoryCollectionCodes()),
             'SHOW_GLOBAL_SELECTOR' => $this->showGlobalSelector() ? '1' : '0',
             'SHOW_EVENT_AGES'      => $this->showEventAges() ? '1' : '0',
+            'FOLLOW_RESIDENCE'     => $this->followResidence() ? '1' : '0',
             'MAX_LIFESPAN'         => (string) $this->maximumLifespan(),
         ];
     }
@@ -389,6 +396,11 @@ return new class extends AbstractModule implements ModuleCustomInterface, Module
     private function showEventAges(): bool
     {
         return $this->getPreference('SHOW_EVENT_AGES', self::DEFAULTS['SHOW_EVENT_AGES']) === '1';
+    }
+
+    private function followResidence(): bool
+    {
+        return $this->getPreference('FOLLOW_RESIDENCE', self::DEFAULTS['FOLLOW_RESIDENCE']) === '1';
     }
 
     private function maximumLifespan(): int
@@ -1219,6 +1231,10 @@ HTML;
 
     private function defaultHistoryCollectionsLabel(array $collections): string
     {
+        if ($this->followResidence()) {
+            return I18N::translate('Follow individual residence');
+        }
+
         $defaults = $this->defaultHistoryCollections();
         $labels = [];
 
@@ -1498,9 +1514,7 @@ HTML;
     private function buildHistoricalEventGedcom(string $language_tag, ?Individual $individual): Collection
     {
         $events = new Collection();
-        $files = $this->selectedCsvFiles($language_tag);
-
-        if ($files === []) {
+        if ($individual instanceof Individual && !$individual->canShow()) {
             return $events;
         }
 
@@ -1520,10 +1534,20 @@ HTML;
             return $events;
         }
 
+        // A visitor's explicit collection selection always overrides the site
+        // default. Automatic selection never falls back to an unrelated country.
+        $automatic = $individual instanceof Individual && $life_end !== null
+            && $this->followResidence() && $this->historyCollectionsOverride() === null;
+        $periods = $automatic ? $this->residencePeriods($individual, $life_end) : [];
+        $files = $automatic
+            ? $this->residenceCsvFiles($language_tag, $periods)
+            : $this->selectedCsvFiles($language_tag);
+
         $prepared = [];
         $seen = [];
 
         foreach ($files as $file) {
+            $region = ResidenceHistory::collectionRegion(pathinfo($file, PATHINFO_FILENAME));
             $history_language = $this->languageCodeFromFile($file);
             $rows = $this->loadCsvFile($file);
 
@@ -1565,6 +1589,18 @@ HTML;
                     }
 
                     if ($life_end !== null && $start_date['date'] > $life_end) {
+                        continue;
+                    }
+                }
+
+                // Date precision matters: a year-only event in a migration
+                // year cannot safely be assigned to either country. Regional
+                // events are selected by their original start date, not by
+                // altering a historical date or showing pre-arrival ages.
+                if ($automatic && $region !== 'WLD') {
+                    $bounds = $this->residenceDateBounds($date);
+                    if ($region === null || $bounds === null
+                        || !ResidenceHistory::matches($periods, $region, $bounds[0], $bounds[1])) {
                         continue;
                     }
                 }
@@ -1641,6 +1677,127 @@ HTML;
         }
 
         return $events;
+    }
+
+    /**
+     * Use only committed facts visible to this viewer, never raw GEDCOM,
+     * relatives' locations, private migration records or pending edits.
+     *
+     * @return list<array{start:int,end:int,country:string}>
+     */
+    private function residencePeriods(Individual $individual, \DateTimeImmutable $lifeEnd): array
+    {
+        $evidence = [];
+        foreach ($individual->facts(['BIRT', 'RESI', 'CENS', 'IMMI', 'EMIG'], false, null, true) as $fact) {
+            if (!$fact instanceof Fact || $fact->isPendingAddition() || $fact->isPendingDeletion() || !$fact->canShow()) {
+                continue;
+            }
+
+            $tag = substr($fact->tag(), 5); // INDI:
+            $place = trim($fact->attribute('PLAC'));
+            if ($place === '' && !in_array($tag, ['IMMI', 'EMIG'], true)) {
+                continue;
+            }
+
+            $date = $fact->attribute('DATE');
+            // A residence range describes a period beginning at its first
+            // recorded date, not an uncertain move anywhere within that range.
+            if ($tag === 'RESI' && preg_match('/^FROM (.+?)(?: TO .+)?$/i', $date, $match) === 1) {
+                $date = $match[1];
+            }
+            $bounds = $this->residenceDateBounds($date, true);
+            if ($bounds === null) {
+                continue;
+            }
+
+            $evidence[] = [
+                'start' => $bounds[0],
+                'end' => $bounds[1],
+                'country' => ResidenceHistory::country($place),
+                'tag' => $tag,
+            ];
+        }
+
+        $limit = $this->residenceDateBounds(strtoupper($lifeEnd->format('j M Y')));
+        return $limit === null ? [] : ResidenceHistory::periods($evidence, $limit[1]);
+    }
+
+    /** @return ?array{int,int} */
+    private function residenceDateBounds(string $date, bool $migrationEvidence = false): ?array
+    {
+        $date = $this->normaliseHistoricalCsvDate(trim($date));
+        // A one-sided date does not establish a migration boundary.
+        if ($date === '' || preg_match('/^(?:BEF|AFT|TO)\b/i', $date) === 1
+            || (preg_match('/^FROM\b/i', $date) === 1 && !str_contains(strtoupper($date), ' TO '))) {
+            return null;
+        }
+
+        try {
+            $value = new WebtreesDate($date);
+            if (!$value->isOK()) {
+                return null;
+            }
+            $min = $value->minimumJulianDay();
+            $max = $value->maximumJulianDay();
+            if ($migrationEvidence && preg_match('/^(?:ABT|CAL|EST|INT)\b/i', $date) === 1 && $min > 0 && $max >= $min) {
+                // An approximate day/month cannot establish an exact move.
+                // Widen to the stated Gregorian year(s).
+                $epoch = new \DateTimeImmutable('1970-01-01');
+                $firstYear = $epoch->modify(sprintf('%+d days', $min - 2440588))->format('Y');
+                $lastYear = $epoch->modify(sprintf('%+d days', $max - 2440588))->format('Y');
+                $min = (new WebtreesDate($firstYear))->minimumJulianDay();
+                $max = (new WebtreesDate($lastYear))->maximumJulianDay();
+            }
+
+            return $min > 0 && $max >= $min ? [$min, $max] : null;
+        } catch (\Throwable $exception) {
+            return null;
+        }
+    }
+
+    /**
+     * Choose enabled country collections only for the recorded periods.
+     * Prefer normal locale collections over standalone Gramps collections;
+     * where only a Gramps collection exists, prefer the visitor's language.
+     * World events are optional and must be among the enabled site defaults.
+     *
+     * @return list<string>
+     */
+    private function residenceCsvFiles(string $languageTag, array $periods): array
+    {
+        $defaults = $this->defaultHistoryCollections();
+        $language = strtolower(strtok(str_replace('_', '-', $languageTag), '-') ?: 'en');
+        $choices = [];
+
+        foreach ($this->enabledHistoryCollectionCodes() as $code) {
+            $region = ResidenceHistory::collectionRegion($code);
+            if ($region === null) {
+                continue;
+            }
+            if ($region === 'WLD') {
+                if (!in_array($code, $defaults, true)) {
+                    continue;
+                }
+            } elseif (!array_filter($periods, static fn (array $period): bool => ResidenceHistory::regionMatches($period['country'], $region))) {
+                continue;
+            }
+
+            $versioned = str_contains($code, '_data_v');
+            $rank = ($versioned ? 10 : 0) + (str_starts_with($code, $language . '_') ? 0 : (str_starts_with($code, 'en_') ? 1 : 2));
+            if (!isset($choices[$region]) || $rank < $choices[$region]['rank']) {
+                $choices[$region] = ['code' => $code, 'rank' => $rank];
+            }
+        }
+
+        $files = [];
+        foreach ($choices as $choice) {
+            $path = $this->csvPathForHistoryCodeForLanguage($choice['code'], $languageTag);
+            if ($path !== null) {
+                $files[] = $path;
+            }
+        }
+
+        return $files;
     }
 
     /** @return list<string> */
@@ -1969,70 +2126,30 @@ HTML;
 
     private function personBirthDate(Individual $individual): ?array
     {
-        $gedcom = $this->individualGedcom($individual);
-
-        if ($gedcom !== '') {
-            foreach (['BIRT', 'CHR', 'BAPM'] as $tag) {
-                $date = $this->dateFromGedcomEvent($gedcom, $tag);
-
-                if ($date !== null) {
-                    return $date;
-                }
-            }
-        }
-
-        return $this->dateObjectToParsedDate($this->safeDateObject($individual, 'getBirthDate'), false);
+        return $this->visiblePersonDate($individual, ['BIRT', 'CHR', 'BAPM'], false);
     }
 
     private function personDeathDate(Individual $individual): ?array
     {
-        $gedcom = $this->individualGedcom($individual);
+        return $this->visiblePersonDate($individual, ['DEAT', 'BURI', 'CREM'], true);
+    }
 
-        if ($gedcom !== '') {
-            foreach (['DEAT', 'BURI', 'CREM'] as $tag) {
-                $date = $this->dateFromGedcomEvent($gedcom, $tag);
-
-                if ($date !== null) {
-                    return $date;
+    private function visiblePersonDate(Individual $individual, array $tags, bool $useMaximum): ?array
+    {
+        foreach ($tags as $tag) {
+            foreach ($individual->facts([$tag], false, null, true) as $fact) {
+                if (!$fact instanceof Fact || $fact->isPendingAddition() || $fact->isPendingDeletion() || !$fact->canShow()) {
+                    continue;
+                }
+                $parsed = $this->parseHistoricalDate($fact->attribute('DATE'));
+                if ($parsed !== null) {
+                    return $parsed;
+                }
+                $parsed = $this->dateObjectToParsedDate($fact->date(), $useMaximum);
+                if ($parsed !== null) {
+                    return $parsed;
                 }
             }
-        }
-
-        return $this->dateObjectToParsedDate($this->safeDateObject($individual, 'getDeathDate'), true);
-    }
-
-    private function individualGedcom(Individual $individual): string
-    {
-        try {
-            if (method_exists($individual, 'gedcom')) {
-                return (string) $individual->gedcom();
-            }
-        } catch (\Throwable $exception) {
-            return '';
-        }
-
-        return '';
-    }
-
-    private function dateFromGedcomEvent(string $gedcom, string $tag): ?array
-    {
-        $pattern = '/\n1 ' . preg_quote($tag, '/') . '(?:(?!\n1 )[\\s\\S])*?\n2 DATE ([^\n\r]+)/';
-
-        if (preg_match($pattern, $gedcom, $match) === 1) {
-            return $this->parseHistoricalDate(trim($match[1]));
-        }
-
-        return null;
-    }
-
-    private function safeDateObject(Individual $individual, string $method)
-    {
-        try {
-            if (method_exists($individual, $method)) {
-                return $individual->{$method}();
-            }
-        } catch (\Throwable $exception) {
-            return null;
         }
 
         return null;

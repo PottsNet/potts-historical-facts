@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   sync-release:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && !github.event.release.prerelease
     runs-on: ubuntu-latest
     steps:
       - name: Check out main
@@ -86,8 +86,9 @@ jobs:
             if [[ "$STATUS" == '200' ]]; then
               DRAFT="$(jq -r '.draft' release.json)"
               PUBLISHED_AT="$(jq -r '.published_at // empty' release.json)"
+              PRERELEASE="$(jq -r '.prerelease' release.json)"
 
-              if [[ "$DRAFT" == 'false' && -n "$PUBLISHED_AT" ]]; then
+              if [[ "$DRAFT" == 'false' && "$PRERELEASE" == 'false' && -n "$PUBLISHED_AT" ]]; then
                 echo "Update feed is valid: ${VERSION} -> ${TAG}"
                 FOUND='true'
                 break
@@ -96,7 +97,7 @@ jobs:
           done
 
           if [[ "$FOUND" != 'true' ]]; then
-            echo "latest-version.txt advertises ${VERSION}, but no matching published GitHub release exists."
+            echo "latest-version.txt advertises ${VERSION}, but no matching published regular GitHub release exists."
             echo "Publish the release first. The release-published workflow will then update the feed automatically."
             exit 1
           fi

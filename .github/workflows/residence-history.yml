@@ -1,0 +1,66 @@
+name: Residence-aware historical events
+
+on:
+  pull_request:
+    paths:
+      - module.php
+      - resources/**
+      - tests/residence-history.php
+      - .github/workflows/residence-history.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  residence-history:
+    strategy:
+      fail-fast: false
+      matrix:
+        webtrees: ['2.2.7', '2.2.8']
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, intl, mbstring, gd, zip, curl, dom, xml, iconv
+          coverage: none
+      - name: Download official webtrees release
+        env:
+          WT_VERSION: ${{ matrix.webtrees }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/webtrees-release"
+          curl -fsSL --retry 3 "https://github.com/fisharebest/webtrees/releases/download/$WT_VERSION/webtrees-$WT_VERSION.zip" -o "$RUNNER_TEMP/webtrees.zip"
+          unzip -q "$RUNNER_TEMP/webtrees.zip" -d "$RUNNER_TEMP/webtrees-release"
+          echo "WT_TEST_ROOT=$RUNNER_TEMP/webtrees-release/webtrees" >> "$GITHUB_ENV"
+      - name: PHP lint and historical event integration
+        run: |
+          set -euo pipefail
+          php -l module.php
+          php -l resources/ResidenceHistory.php
+          php -l resources/views/admin/settings.phtml
+          php -l tests/residence-history.php
+          php tests/residence-history.php
+  package:
+    needs: residence-history
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create installable beta module ZIP
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/potts-history-package/potts_historical_facts
+          cp module.php README.md CHANGELOG.md RELEASE_NOTES.md LICENSE composer.json RELEASING.md latest-version.txt /tmp/potts-history-package/potts_historical_facts/
+          cp -R resources /tmp/potts-history-package/potts_historical_facts/
+          mkdir -p dist
+          (cd /tmp/potts-history-package && zip -qr "$GITHUB_WORKSPACE/dist/potts_historical_facts-1.2.0-beta.1.zip" potts_historical_facts)
+          unzip -t dist/potts_historical_facts-1.2.0-beta.1.zip
+          unzip -l dist/potts_historical_facts-1.2.0-beta.1.zip | grep 'potts_historical_facts/resources/ResidenceHistory.php'
+          (cd dist && sha256sum potts_historical_facts-1.2.0-beta.1.zip > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-facts-residence-beta
+          path: dist/

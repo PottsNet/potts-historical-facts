@@ -109,6 +109,12 @@ $default_collections = array_filter(explode(',', $settings['DEFAULT_COLLECTIONS'
                     <div class="form-text"><?= e(I18N::translate('The homepage block remains available when this is turned off.')) ?></div>
                 </div>
 
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" id="potts-history-residence" name="follow_residence" type="checkbox" role="switch" value="1" <?= ($settings['FOLLOW_RESIDENCE'] ?? '0') === '1' ? 'checked' : '' ?>>
+                    <label class="form-check-label" for="potts-history-residence"><strong><?= e(I18N::translate('Follow individual residence')) ?></strong></label>
+                    <div class="form-text"><?= e(I18N::translate('For individual historical events, select enabled country collections using visible, dated birth, residence, census, immigration and emigration facts. Manual History selections override this setting. Unknown countries and uncertain moves do not receive guessed country events. World events may be included in the site defaults.')) ?></div>
+                </div>
+
                 <div class="form-check form-switch">
                     <input class="form-check-input" id="potts-history-event-ages" name="show_event_ages" type="checkbox" role="switch" value="1" <?= $settings['SHOW_EVENT_AGES'] === '1' ? 'checked' : '' ?>>
                     <label class="form-check-label" for="potts-history-event-ages"><strong><?= e(I18N::translate('Show ages on historical events')) ?></strong></label>

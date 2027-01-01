@@ -9,6 +9,7 @@ Potts Historical Facts displays sourced regional history alongside an individual
 - Uses matching language-specific CSV files where available. For example, the Netherlands collection uses `nl_NL.csv` when the visitor is using Dutch and `en_NL.csv` for other languages.
 - Provides an optional History selector in the site header and a tree-homepage block.
 - Filters events to the individual's lifetime.
+- Optionally follows the individual's recorded country of residence over their lifetime instead of applying the same regional collections to every person.
 - Handles events that overlap a lifetime even when the event began before the person was born.
 - Applies a configurable maximum lifespan when no death date is recorded.
 - Optionally displays the person's age at each historical event.
@@ -117,3 +118,18 @@ Historical age labels are identified explicitly for Potts Fact Ages, preventing 
 ## Calendar calculations — 1.1.4
 
 Explicit Julian dates are validated using Julian leap years and converted internally to Gregorian-equivalent comparison dates. Displayed CSV/GEDCOM values and their calendar markers are retained. Unmarked dates and ISO dates retain Gregorian interpretation; no calendar is inferred from country or region. Webtrees date-object fallbacks use absolute Julian day numbers when available. No historical dataset annotations are changed.
+
+
+## Follow individual residence (1.2.0-beta.1)
+
+Enable **Follow individual residence** in Potts Historical Facts settings. This is opt-in: upgrades preserve existing site defaults, and a visitor's explicit History selection still takes precedence. Choose **Site default** in History to return to automatic selection. Potts Fact Ages and webtrees' Facts and events use the historical facts supplied by this module; no change to the separate age-calculation module is required.
+
+In automatic mode:
+
+- The person's own, committed and viewer-visible birth, residence, census, immigration and emigration facts establish a chronological country history. An explicit destination at immigration starts a new period; emigration ends the current period without assuming a destination. Birth is the initial observation; later evidence may indicate a move or return.
+- With an Irish birth and immigration to Australia at 24, Irish events are selected before arrival and Australian events from the arrival date. The age is still calculated from birth.
+- Only enabled country collections are eligible. Country recognition uses explicit country names and common aliases at the outer end of GEDCOM place names. The UK-wide collection can also accompany a recognised English, Scottish or Welsh period. When present, a language-matching regional CSV is preferred. The World collection may be included in site defaults.
+- A partial or uncertain move date leaves an unassigned period rather than inventing a day. Unknown locations, conflicting evidence and gaps without a known country do not fall back to unrelated country collections. A year-only event is shown only if its whole recorded date interval fits the relevant period. Regional ranged events are assigned by their original start date; source dates and age calculations are not rewritten.
+- Dated records are evidence of location, not proof of continuous residence. The last supported country is carried forward until another qualifying record, departure or death/lifespan limit. Birth, death and residence calculations use visible committed facts; private records and pending changes are excluded.
+
+This mode does not geocode incomplete places, infer countries from surnames, use the website language as residence, or treat a marriage, military posting, burial or travel event as proof of a move. Manual country selections remain available for incomplete pedigrees. The separate optional Biography historical-row interface retains its existing collection-selection behaviour in this beta.

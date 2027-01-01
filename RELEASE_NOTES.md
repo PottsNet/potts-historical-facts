@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.2.0-beta.1 (optional testing release)
+
+- Added the opt-in Follow individual residence setting for individual historical events and Fact Ages. It uses only committed, viewer-visible dated residence evidence and enabled country collections, preserves manual selections, and leaves uncertain country periods unassigned.
+- Current stable update feed remains 1.1.4. No webtrees database schema changes or genealogy record edits are made.
+- For an isolated trial, back up your existing module, install the beta ZIP and enable the new setting in Potts Historical Facts. Use History > Site default to return from a manual collection selection.
+
 ## 1.1.4
 
 - Corrected Julian calendar handling for historical age and lifespan comparisons, including Julian leap years.
